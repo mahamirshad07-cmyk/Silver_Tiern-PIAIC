@@ -2,12 +2,15 @@
 Orchestrator — coordinates all watchers and the Claude Code processing loop.
 
 Responsibilities:
-- Launch and supervise watcher processes
+- Launch and supervise watcher processes (filesystem + optional Gmail)
 - Watch /Approved folder and trigger Claude actions
-- Schedule periodic tasks (daily briefing, triage)
+- Schedule periodic tasks (daily briefing, triage, weekly review)
+- Handle email send approvals via helpers/send_email.py
+- Handle LinkedIn post approvals
 
 Usage:
     python orchestrator.py
+    python orchestrator.py --gmail     # also launch Gmail watcher
 
     # Dry run (no external actions, just logs):
     DRY_RUN=true python orchestrator.py
@@ -90,8 +93,29 @@ def run_claude_skill(skill_name: str):
     log_action("skill_invoked", {"skill": skill_name, "exit_code": result.returncode})
 
 
+def run_helper(script: str, *args: str):
+    """Run a Python helper script with optional arguments."""
+    helper_script = Path(__file__).parent / "helpers" / script
+    if not helper_script.exists():
+        logger.error(f"Helper not found: {helper_script}")
+        return
+    if DRY_RUN:
+        logger.info(f"[DRY RUN] Would run: python helpers/{script} {' '.join(args)}")
+        return
+    result = subprocess.run(
+        [sys.executable, str(helper_script), *args],
+        cwd=str(Path(__file__).parent),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        logger.error(f"Helper {script} failed: {result.stderr}")
+    else:
+        logger.info(f"Helper {script} completed: {result.stdout.strip()}")
+
+
 # ---------------------------------------------------------------------------
-# Approved folder watcher — triggers action when human approves something
+# Approved folder watcher
 # ---------------------------------------------------------------------------
 
 class ApprovedFolderHandler(FileSystemEventHandler):
@@ -104,22 +128,50 @@ class ApprovedFolderHandler(FileSystemEventHandler):
             self._handle_approval(path)
 
     def _handle_approval(self, approval_file: Path):
-        content = approval_file.read_text(encoding="utf-8")
-        if "action: send_email" in content:
-            if DRY_RUN:
-                logger.info(f"[DRY RUN] Would send email per: {approval_file.name}")
-            else:
-                logger.warning("Email MCP not yet configured — Silver tier feature.")
-        elif "action: payment" in content:
-            logger.warning("Payment actions require human execution — never auto-approved.")
-        else:
-            logger.info(f"Unknown action type in {approval_file.name} — skipping.")
+        try:
+            content = approval_file.read_text(encoding="utf-8")
+        except Exception as e:
+            logger.error(f"Could not read {approval_file.name}: {e}")
+            return
 
-        # Move to Done
-        done_path = VAULT_PATH / "Done" / approval_file.name
-        approval_file.rename(done_path)
-        logger.info(f"Moved {approval_file.name} → /Done")
-        log_action("approval_processed", {"file": approval_file.name})
+        action = self._extract_frontmatter_field(content, "action")
+
+        if action == "send_email":
+            logger.info(f"Email approval — sending via Gmail API: {approval_file.name}")
+            run_helper("send_email.py", str(approval_file))
+
+        elif action == "post_linkedin":
+            logger.info(
+                f"LinkedIn post approved: {approval_file.name} — "
+                "post manually and then this file will be archived."
+            )
+            # LinkedIn has no headless API available — human posts manually.
+            # We just log and move the file to Done.
+            done_path = VAULT_PATH / "Done" / approval_file.name
+            if not DRY_RUN:
+                approval_file.rename(done_path)
+                logger.info(f"Moved {approval_file.name} → /Done")
+            else:
+                logger.info(f"[DRY RUN] Would move {approval_file.name} → /Done")
+            log_action("linkedin_approved", {"file": approval_file.name})
+
+        elif action == "payment":
+            logger.warning(
+                f"Payment action in {approval_file.name} — requires human execution, never auto-processed."
+            )
+
+        else:
+            logger.info(f"Generic approval for {approval_file.name} — moving to /Done.")
+            done_path = VAULT_PATH / "Done" / approval_file.name
+            if not DRY_RUN:
+                approval_file.rename(done_path)
+            log_action("approval_processed", {"file": approval_file.name, "action": action})
+
+    @staticmethod
+    def _extract_frontmatter_field(content: str, field: str) -> str:
+        import re
+        match = re.search(rf"^{field}:\s*(.+)$", content, re.MULTILINE)
+        return match.group(1).strip() if match else ""
 
 
 # ---------------------------------------------------------------------------
@@ -138,19 +190,30 @@ def scheduled_process_inbox():
 
 def scheduled_daily_briefing():
     logger.info("Running daily briefing generation...")
+    run_claude_skill("calendar-check")
     run_claude_skill("daily-briefing")
 
 
+def scheduled_weekly_review():
+    logger.info("Running weekly review generation...")
+    run_claude_skill("weekly-review")
+
+
+def scheduled_linkedin_draft():
+    logger.info("Running LinkedIn draft generation...")
+    run_claude_skill("post-linkedin")
+
+
 # ---------------------------------------------------------------------------
-# Watcher process launcher
+# Watcher process launchers
 # ---------------------------------------------------------------------------
 
 def launch_filesystem_watcher():
-    logger.info("Launching filesystem watcher in background thread...")
+    logger.info("Launching filesystem watcher...")
     watcher_script = Path(__file__).parent / "watchers" / "filesystem_watcher.py"
     if not watcher_script.exists():
         logger.error("filesystem_watcher.py not found.")
-        return
+        return None
 
     env = os.environ.copy()
     env["VAULT_PATH"] = str(VAULT_PATH)
@@ -172,13 +235,62 @@ def launch_filesystem_watcher():
     return proc
 
 
+def launch_gmail_watcher():
+    logger.info("Launching Gmail watcher...")
+    watcher_script = Path(__file__).parent / "watchers" / "gmail_watcher.py"
+    if not watcher_script.exists():
+        logger.error("gmail_watcher.py not found.")
+        return None
+
+    credentials = os.getenv("GMAIL_CREDENTIALS_PATH", "credentials.json")
+    token = os.getenv("GMAIL_TOKEN_PATH", "token.json")
+
+    if not Path(credentials).exists():
+        logger.warning(
+            f"Gmail credentials not found at {credentials}. "
+            "Gmail watcher not started. See README for setup instructions."
+        )
+        return None
+
+    if not Path(token).exists():
+        logger.warning(
+            f"Gmail token not found at {token}. "
+            "Run: python watchers/gmail_watcher.py --auth"
+        )
+        return None
+
+    env = os.environ.copy()
+    env["VAULT_PATH"] = str(VAULT_PATH)
+
+    proc = subprocess.Popen(
+        [sys.executable, str(watcher_script)],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    def stream_output():
+        for line in proc.stdout:
+            logger.info(f"[GmailWatcher] {line.rstrip()}")
+
+    threading.Thread(target=stream_output, daemon=True).start()
+    logger.info(f"Gmail watcher started (PID {proc.pid})")
+    return proc
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="AI Employee Orchestrator")
+    parser.add_argument("--gmail", action="store_true", help="Also launch the Gmail watcher")
+    args = parser.parse_args()
+
     logger.info("=" * 60)
-    logger.info("AI Employee Orchestrator starting")
+    logger.info("AI Employee Orchestrator starting — Silver Tier")
     logger.info(f"Vault: {VAULT_PATH}")
     logger.info(f"Dry Run: {DRY_RUN}")
     logger.info("=" * 60)
@@ -186,28 +298,38 @@ def main():
     if DRY_RUN:
         logger.warning("DRY_RUN=true — no external actions will be taken.")
 
-    # Ensure log dir exists
-    (VAULT_PATH / "Logs").mkdir(parents=True, exist_ok=True)
+    # Ensure all required directories exist
+    for folder in ["Logs", "Approved", "LinkedIn_Drafts", "Reports", "Briefings", "Email_Drafts"]:
+        (VAULT_PATH / folder).mkdir(parents=True, exist_ok=True)
 
     # Launch filesystem watcher
     fs_proc = launch_filesystem_watcher()
 
-    # Watch /Approved folder
+    # Optionally launch Gmail watcher
+    gmail_proc = None
+    if args.gmail:
+        gmail_proc = launch_gmail_watcher()
+
+    # Watch /Approved folder for human approvals
     approved_dir = VAULT_PATH / "Approved"
-    approved_dir.mkdir(parents=True, exist_ok=True)
     observer = Observer()
     observer.schedule(ApprovedFolderHandler(), str(approved_dir), recursive=False)
     observer.start()
-    logger.info(f"Watching /Approved for human approvals: {approved_dir}")
+    logger.info(f"Watching /Approved: {approved_dir}")
 
     # Schedule recurring tasks
     schedule.every(15).minutes.do(scheduled_triage)
     schedule.every(30).minutes.do(scheduled_process_inbox)
     schedule.every().day.at("08:00").do(scheduled_daily_briefing)
+    schedule.every().friday.at("17:00").do(scheduled_weekly_review)
+    schedule.every().wednesday.at("10:00").do(scheduled_linkedin_draft)
 
-    logger.info("Scheduler active. Tasks: triage every 15m, process every 30m, briefing at 08:00.")
+    logger.info(
+        "Scheduler active: triage every 15m | process every 30m | "
+        "briefing 08:00 daily | weekly review Fri 17:00 | LinkedIn draft Wed 10:00"
+    )
 
-    # Run an initial triage immediately
+    # Run initial triage immediately on startup
     scheduled_triage()
 
     try:
@@ -219,6 +341,8 @@ def main():
         observer.stop()
         if fs_proc:
             fs_proc.terminate()
+        if gmail_proc:
+            gmail_proc.terminate()
     observer.join()
 
 

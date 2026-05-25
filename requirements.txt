@@ -8,5 +8,5 @@ google-auth>=2.28.0
 google-auth-oauthlib>=1.2.0
 google-api-python-client>=2.122.0
 
-# WhatsApp Watcher (Silver tier — optional)
-playwright>=1.43.0
+# Silver tier additions
+beautifulsoup4>=4.12.0

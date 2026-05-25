@@ -1,56 +1,70 @@
-# Personal AI Employee — Bronze Tier
+# Personal AI Employee — Silver Tier
 
 > **Hackathon:** Personal AI Employee Hackathon 0: Building Autonomous FTEs in 2026
-> **Tier:** Bronze (Foundation)
+> **Tier:** Silver (Connected Intelligence)
 > **Author:** Roy Yosef
 
-A local-first autonomous AI Employee built with Claude Code and Obsidian. It monitors your inbox, triages incoming files by priority, creates action plans, and keeps a live dashboard — all without manual intervention.
+A local-first autonomous AI Employee built with Claude Code and Obsidian. It monitors your inbox and Gmail, triages incoming files by priority, drafts email replies for approval, creates LinkedIn posts, generates daily and weekly reports — all without manual intervention.
 
 ---
 
-## Demo
+## What's New in Silver Tier
 
-**Full cycle in action:**
-1. Drop any file into `/Inbox`
-2. Watcher detects it in real time and classifies priority (P1–P4)
-3. Metadata action file created in `/Needs_Action`
-4. Claude Code processes it, creates a plan, updates `Dashboard.md`
-5. Task moved to `/Done` — visible instantly in Obsidian
+| Feature | Description |
+|---|---|
+| Gmail Watcher | Reads unread/important emails → creates action files in /Needs_Action |
+| Email Draft + Approval | `/draft-email-reply` reasons via Plan.md, drafts replies, routes through /Pending_Approval |
+| Gmail Send | Orchestrator calls `helpers/send_email.py` when a reply is approved |
+| LinkedIn Drafting | `/post-linkedin` generates a post from recent wins → /LinkedIn_Drafts |
+| Calendar Awareness | `/calendar-check` syncs today's schedule, feeds focus blocks to other skills |
+| Weekly Review | `/weekly-review` generates KPI progress, wins, and next week's plan |
+| Plan.md Reasoning Loop | Every action is preceded by an explicit Plan.md before execution |
+| Richer Scheduling | Orchestrator now schedules weekly review (Fri 17:00) and LinkedIn drafts (Wed 10:00) |
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────┐
-│           EXTERNAL INPUT                │
-│   Files dropped into /Inbox             │
-└────────────────┬────────────────────────┘
-                 │
-                 ▼
-┌─────────────────────────────────────────┐
-│         PERCEPTION LAYER                │
-│   filesystem_watcher.py (watchdog)      │
-│   Detects new files → writes .md        │
-│   sidecars to /Needs_Action             │
-└────────────────┬────────────────────────┘
-                 │
-                 ▼
-┌─────────────────────────────────────────┐
-│         OBSIDIAN VAULT (Local)          │
-│  /Inbox  /Needs_Action  /Done  /Plans   │
-│  /Logs   /Pending_Approval  /Approved   │
-│  Dashboard.md  Company_Handbook.md      │
-└────────────────┬────────────────────────┘
-                 │
-                 ▼
-┌─────────────────────────────────────────┐
-│         REASONING LAYER                 │
-│   Claude Code + Agent Skills            │
-│   /process-inbox                        │
-│   /triage-needs-action                  │
-│   /daily-briefing                       │
-└─────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────┐
+│                    EXTERNAL INPUTS                      │
+│   Files /Inbox  │  Gmail (unread)  │  Google Calendar   │
+└────┬────────────────────┬──────────────────┬────────────┘
+     │                    │                  │
+     ▼                    ▼                  ▼
+┌─────────────────────────────────────────────────────────┐
+│                  PERCEPTION LAYER                       │
+│   filesystem_watcher.py     gmail_watcher.py            │
+│   Detects files → /Needs_Action                         │
+│   Detects emails → /Needs_Action                        │
+└────────────────────────┬────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────┐
+│              OBSIDIAN VAULT (Local-First)                │
+│  /Inbox  /Needs_Action  /Done  /Plans  /Logs            │
+│  /Pending_Approval  /Approved  /Rejected                │
+│  /LinkedIn_Drafts  /Reports  /Briefings  /Email_Drafts  │
+│  Dashboard.md  Company_Handbook.md  Business_Goals.md   │
+│  Today_Schedule.md                                      │
+└────────────────────────┬────────────────────────────────┘
+                         │
+                         ▼
+┌─────────────────────────────────────────────────────────┐
+│                REASONING LAYER                          │
+│   Claude Code + Agent Skills (Plan.md loop)             │
+│   /process-inbox   /draft-email-reply                   │
+│   /post-linkedin   /calendar-check                      │
+│   /daily-briefing  /weekly-review                       │
+│   /triage-needs-action                                  │
+└────────────────────────┬────────────────────────────────┘
+                         │ (after human approval)
+                         ▼
+┌─────────────────────────────────────────────────────────┐
+│                 ACTION LAYER                            │
+│   helpers/send_email.py — Gmail API send                │
+│   LinkedIn post — human copies draft, posts manually    │
+└─────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -61,7 +75,9 @@ A local-first autonomous AI Employee built with Claude Code and Obsidian. It mon
 |---|---|
 | Reasoning Engine | Claude Code |
 | Knowledge Base / GUI | Obsidian (local Markdown) |
-| Watcher | Python 3.13 + watchdog |
+| File Watcher | Python 3.13 + watchdog |
+| Email Integration | Gmail API (google-api-python-client) |
+| Calendar Integration | Google Calendar MCP (claude.ai) |
 | Orchestration | Python + schedule |
 | Agent Skills | Claude Code `.claude/skills/` |
 
@@ -71,33 +87,43 @@ A local-first autonomous AI Employee built with Claude Code and Obsidian. It mon
 
 ```
 E:\Hackathon\
-├── AI_Employee_Vault\          # Obsidian vault
-│   ├── Dashboard.md            # Live status board
-│   ├── Company_Handbook.md     # Rules of engagement
-│   ├── Business_Goals.md       # KPIs and objectives
-│   ├── Inbox\                  # Drop zone for new files
-│   ├── Needs_Action\           # Items Claude must process
-│   ├── Done\                   # Completed tasks
-│   ├── Plans\                  # Claude's step-by-step plans
-│   ├── Logs\                   # Audit trail (JSON per day)
-│   ├── Pending_Approval\       # Awaiting human approval
-│   ├── Approved\               # Human-approved actions
-│   └── Rejected\               # Rejected actions
+├── AI_Employee_Vault\
+│   ├── Dashboard.md
+│   ├── Company_Handbook.md
+│   ├── Business_Goals.md
+│   ├── Today_Schedule.md          # Written by /calendar-check daily
+│   ├── Inbox\
+│   ├── Needs_Action\
+│   ├── Done\
+│   ├── Plans\                     # Plan.md reasoning files
+│   ├── Logs\
+│   ├── Pending_Approval\          # Email drafts and LinkedIn posts awaiting review
+│   ├── Approved\                  # Human-approved → orchestrator acts
+│   ├── Rejected\
+│   ├── LinkedIn_Drafts\           # /post-linkedin output
+│   ├── Reports\                   # /weekly-review output
+│   ├── Briefings\                 # /daily-briefing output
+│   └── Email_Drafts\             # Work-in-progress drafts
 ├── watchers\
-│   ├── base_watcher.py         # Abstract watcher base class
-│   ├── filesystem_watcher.py   # Working watcher (Bronze tier)
-│   └── gmail_watcher.py        # Gmail watcher (Silver tier)
+│   ├── base_watcher.py
+│   ├── filesystem_watcher.py      # Bronze tier (always on)
+│   └── gmail_watcher.py           # Silver tier (requires credentials.json)
+├── helpers\
+│   └── send_email.py              # Sends approved email replies via Gmail API
 ├── .claude\
 │   └── skills\
-│       ├── process-inbox.md        # Triage and process Needs_Action
-│       ├── triage-needs-action.md  # Fast priority sort
-│       └── daily-briefing.md       # Morning CEO briefing
-├── orchestrator.py             # Coordinates watchers + scheduler
-├── pyproject.toml              # UV project config
-├── requirements.txt            # pip dependencies
-├── setup.ps1                   # One-command Windows setup
-├── .env.example                # Environment variable template
-└── .gitignore                  # Excludes secrets and logs
+│       ├── process-inbox.md           # Plan.md reasoning loop
+│       ├── triage-needs-action.md
+│       ├── daily-briefing.md
+│       ├── draft-email-reply.md       # NEW: email reply drafting
+│       ├── post-linkedin.md           # NEW: LinkedIn post drafting
+│       ├── weekly-review.md           # NEW: end-of-week KPI review
+│       └── calendar-check.md          # NEW: Google Calendar sync
+├── orchestrator.py
+├── pyproject.toml
+├── requirements.txt
+├── setup.ps1
+└── .env.example
 ```
 
 ---
@@ -108,60 +134,50 @@ E:\Hackathon\
 - Python 3.13+
 - Claude Code (active subscription)
 - Obsidian v1.10.6+
+- Google Cloud project with Gmail API + Calendar API enabled (Silver tier)
 
 ### Install
 
 ```powershell
-# Clone the repo
-git clone <your-repo-url>
-cd Hackathon
-
-# Run setup (installs dependencies, creates .env)
-.\setup.ps1
-```
-
-Or manually:
-```powershell
-pip install watchdog python-dotenv schedule
+pip install -r requirements.txt
 copy .env.example .env
 ```
 
-### Configure
+### Configure `.env`
 
-Edit `.env`:
 ```env
 VAULT_PATH=E:\Hackathon\AI_Employee_Vault
 DRY_RUN=true
+
+# Silver tier — Gmail integration
+GMAIL_CREDENTIALS_PATH=credentials.json
+GMAIL_TOKEN_PATH=token.json
 ```
 
-### Open Vault in Obsidian
+### Gmail Setup (Silver Tier)
 
-1. Launch Obsidian
-2. Click **Open folder as vault**
-3. Select `AI_Employee_Vault\`
-4. Open `Dashboard.md` as your home screen
+1. Go to [Google Cloud Console](https://console.cloud.google.com)
+2. Enable the **Gmail API** and **Google Calendar API**
+3. Create OAuth 2.0 credentials → download as `credentials.json` into the project root
+4. Authenticate once:
+   ```powershell
+   python watchers/gmail_watcher.py --auth
+   ```
+5. `token.json` is created — keep it local, never commit it.
 
 ---
 
 ## Usage
 
-### Start the Filesystem Watcher
+### Start Everything (Silver Tier)
 
 ```powershell
-python watchers/filesystem_watcher.py
+# Filesystem + Gmail watchers + all schedulers
+python orchestrator.py --gmail
+
+# Filesystem only (no Gmail)
+python orchestrator.py
 ```
-
-### Drop a file into /Inbox
-
-Drag any file into `AI_Employee_Vault\Inbox\` via File Explorer.
-
-The watcher auto-classifies priority:
-
-| Keywords in filename/content | Priority |
-|---|---|
-| urgent, asap, emergency | P1-Urgent |
-| invoice, payment, contract | P2-High |
-| *(anything else)* | P3-Normal |
 
 ### Run Claude Code Skills
 
@@ -170,56 +186,89 @@ cd E:\Hackathon
 claude
 ```
 
-Then inside Claude Code:
+Inside Claude Code:
+
 ```
-/process-inbox        # Process all pending items
-/triage-needs-action  # Quick priority sort
-/daily-briefing       # Generate morning CEO briefing
+/process-inbox          # Triage + plan + execute all pending items
+/draft-email-reply      # Draft replies for all EMAIL_*.md in /Needs_Action
+/post-linkedin          # Draft a LinkedIn post from recent wins
+/calendar-check         # Sync today's Google Calendar schedule
+/daily-briefing         # Morning CEO briefing (calls /calendar-check first)
+/weekly-review          # End-of-week KPI + priorities report
+/triage-needs-action    # Fast priority sort
 ```
 
-### Run the Full Orchestrator
+### Email Reply Workflow
 
-```powershell
-python orchestrator.py
+```
+Gmail (unread)
+    → gmail_watcher.py → EMAIL_*.md in /Needs_Action
+    → /draft-email-reply → REPLY_*.md in /Pending_Approval
+    → Human reviews → moves to /Approved
+    → Orchestrator detects /Approved → calls helpers/send_email.py → sent
+    → File archived to /Done
 ```
 
-Runs the watcher, watches `/Approved` folder, and schedules skills automatically (triage every 15min, process every 30min, briefing at 08:00).
+### LinkedIn Post Workflow
+
+```
+/post-linkedin → DRAFT_*.md in /LinkedIn_Drafts
+    → Human reviews → edits if needed → moves to /Approved
+    → Orchestrator logs approval → human copies text and posts manually
+    → File archived to /Done
+```
 
 ---
 
 ## Agent Skills
 
-All AI functionality is implemented as Claude Code Agent Skills in `.claude/skills/`:
-
-| Skill | Trigger | What it does |
+| Skill | When | What it does |
 |---|---|---|
-| `/process-inbox` | Manual or scheduled | Reads Needs_Action, triages, creates plans, updates Dashboard, moves to Done |
-| `/triage-needs-action` | Manual or scheduled | Classifies and sorts pending items by priority |
-| `/daily-briefing` | Daily at 08:00 | Generates a Morning CEO Briefing markdown file |
+| `/process-inbox` | Every 30 min | Plans via Plan.md, executes, updates Dashboard |
+| `/triage-needs-action` | Every 15 min | Classifies and sorts by priority |
+| `/draft-email-reply` | On demand | Drafts replies for EMAIL_*.md items |
+| `/calendar-check` | Daily 08:00 | Syncs Google Calendar → Today_Schedule.md |
+| `/daily-briefing` | Daily 08:00 | Morning CEO briefing after calendar sync |
+| `/post-linkedin` | Wed 10:00 | Drafts LinkedIn post from recent activity |
+| `/weekly-review` | Fri 17:00 | KPI progress, wins, blockers, next week plan |
 
 ---
 
-## Security Disclosure
+## Human-in-the-Loop
+
+All external actions require human approval:
+
+| Action | Approval Path |
+|---|---|
+| Email reply | Review `REPLY_*.md` in /Pending_Approval → move to /Approved |
+| LinkedIn post | Review `DRAFT_*.md` in /LinkedIn_Drafts → move to /Approved |
+| Payments | Always manual — never automated |
+
+---
+
+## Security
+
+- No credentials committed to git (`credentials.json`, `token.json` in `.gitignore`)
+- `DRY_RUN=true` by default — no external actions without opt-in
+- All external actions require human approval via /Pending_Approval
+- Full audit log in `/Logs/YYYY-MM-DD.json`
 
 See [SECURITY.md](SECURITY.md) for full details.
-
-**Summary:**
-- No credentials are stored in the vault or committed to git
-- `.env` is in `.gitignore` — secrets stay local only
-- `DRY_RUN=true` by default — no external actions without explicit opt-in
-- All sensitive actions (email send, payments) require human approval via `/Pending_Approval`
-- Full audit log written to `/Logs/YYYY-MM-DD.json` for every action taken
 
 ---
 
 ## Tier Declaration
 
-**Bronze Tier — Foundation**
+**Silver Tier — Connected Intelligence**
 
 | Requirement | Status |
 |---|---|
-| Obsidian vault with Dashboard.md and Company_Handbook.md | ✅ |
-| One working Watcher script | ✅ filesystem_watcher.py |
-| Claude Code reading from and writing to vault | ✅ |
-| Basic folder structure: /Inbox, /Needs_Action, /Done | ✅ |
-| All AI functionality as Agent Skills | ✅ 3 skills |
+| All Bronze deliverables | ✅ |
+| Gmail watcher (reads unread important emails) | ✅ gmail_watcher.py |
+| Email reply drafting with Plan.md reasoning loop | ✅ /draft-email-reply |
+| Gmail API send on approval | ✅ helpers/send_email.py |
+| LinkedIn post drafting | ✅ /post-linkedin |
+| Google Calendar awareness | ✅ /calendar-check |
+| Weekly business review | ✅ /weekly-review |
+| Plan.md reasoning before every action | ✅ updated /process-inbox |
+| 7 total Agent Skills | ✅ |
